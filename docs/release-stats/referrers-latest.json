@@ -1,25 +1,25 @@
 {
   "data": [
     {
-      "count": 293,
+      "count": 272,
       "referrer": "jh3eca.sakura.ne.jp",
       "self_referral": false,
-      "uniques": 38
+      "uniques": 39
     },
     {
-      "count": 138,
+      "count": 126,
       "referrer": "ja4joe.livedoor.blog",
       "self_referral": false,
-      "uniques": 60
+      "uniques": 57
     },
     {
-      "count": 79,
+      "count": 83,
       "referrer": "Google",
       "self_referral": false,
       "uniques": 30
     },
     {
-      "count": 72,
+      "count": 75,
       "referrer": "tonaru.net",
       "self_referral": false,
       "uniques": 6
@@ -43,16 +43,16 @@
       "uniques": 12
     },
     {
-      "count": 20,
+      "count": 18,
       "referrer": "groups.io",
       "self_referral": false,
-      "uniques": 15
+      "uniques": 13
     },
     {
-      "count": 12,
+      "count": 11,
       "referrer": "blog.livedoor.jp",
       "self_referral": false,
-      "uniques": 8
+      "uniques": 7
     },
     {
       "count": 10,
@@ -62,8 +62,8 @@
     }
   ],
   "error": null,
-  "last_attempt_at": "2026-12-26T13:23:58Z",
-  "observed_at": "2026-12-26T13:23:58Z",
+  "last_attempt_at": "2026-12-27T13:34:49Z",
+  "observed_at": "2026-12-27T13:34:49Z",
   "repository": "msteele999/freedv-gui",
   "schema_version": 1,
   "status": "fresh",
