@@ -7,6 +7,19 @@ It tracks official FreeDV 3.0.0, with upstream source integrated through
 
 > **Important:** This is an independent fork and is not an official FreeDV release. For official FreeDV software, documentation, downloads, and support, visit [freedv.org](https://freedv.org/) and the [official FreeDV GUI repository](https://github.com/drowe67/freedv-gui).
 
+## Network radios (NK8O)
+
+This copy of W2MWS's client, maintained by Charles W. Powell, NK8O / 5H3DX / VE3ISD, adds **network radios**: FreeDV
+gets its radio control, PTT and radio audio over one network connection, with no virtual audio cables or serial ports.
+
+- **Elecraft K4**, directly (K4 Remote, port 9205, or encrypted on 9204) or through K4 Companion
+- **Elecraft K3**, through [k3panel](https://github.com/cwpowell/k3panel) 1.10 or later
+- **Yaesu FT-991A**, through [FT-991a-Companion](https://github.com/cwpowell/FT-991a-Companion) 1.8.0 or later
+
+See [Network radios](docs/NETWORK_RADIOS.md) for how to set them up, and
+[this copy's releases](https://github.com/cwpowell/freedv-gui/releases) to download it. Please report problems with network
+radios there, not to W2MWS or the FreeDV project. The rest of this page is W2MWS's.
+
 ## Community & Support
 
 Join the [FreeDV W2MWS Groups.io community](https://groups.io/g/FreeDV-W2MWS) for release announcements, testing feedback, questions, and discussion about this fork.

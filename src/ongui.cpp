@@ -30,6 +30,8 @@
 #if defined(WIN32)
 #include "rig_control/omnirig/OmniRigController.h"
 #endif // defined(WIN32)
+#include "rig_control/K4RigController.h"
+#include "rig_control/TciRigController.h"
 
 extern std::atomic<int>   g_analog;
 extern std::atomic<bool>   g_tx;
@@ -764,6 +766,78 @@ bool MainFrame::OpenHamlibRig() {
     {
         return false;
     }
+}
+
+void MainFrame::OpenLinkRig()
+{
+    auto& cfg = wxGetApp().appConfiguration.rigControlConfiguration;
+    std::string host = (const char*)cfg.linkRadioHost.get().mb_str(wxConvUTF8);
+    int port = (int)cfg.linkRadioPort.get();
+    unsigned int type = cfg.linkRadioType.get();
+
+    std::shared_ptr<IRigFrequencyController> freqCtrl;
+    std::shared_ptr<IRigPttController> pttCtrl;
+    std::shared_ptr<LinkAudioIO> audioIo;
+
+    if (type == 0)   // Elecraft K4 Remote (CAT + PTT + audio over the link)
+    {
+        std::string pw = (const char*)cfg.linkRadioPassword.get().mb_str(wxConvUTF8);
+        auto k4 = std::make_shared<K4RigController>(host, port, pw,
+            cfg.linkRadioK4Opus.get() ? 3 : 1, (int)cfg.linkRadioK4TxLevel.get(), cfg.linkRadioK4Encrypt.get());
+        k4->setReceiveBandwidth((int)cfg.linkRadioBandwidth.get());
+        freqCtrl = k4; pttCtrl = k4; audioIo = k4;
+    }
+    else             // over TCI (CAT + PTT + audio), through a panel or another TCI server
+    {
+        // 9205 is the K4's port, and this setting's default: use the panel's own.
+        if (port == K4Protocol::DEFAULT_PORT)
+            port = type == 1 ? 40002 : type == 2 ? 40003 : type == 3 ? 40001 : 50001;
+        auto tci = std::make_shared<TciRigController>(host, port);
+        tci->setReceiveBandwidth((int)cfg.linkRadioBandwidth.get());
+        freqCtrl = tci; pttCtrl = tci; audioIo = tci;
+    }
+
+    firstFreqUpdateOnConnect_ = false;
+
+    // Wire handlers on the local objects first, then publish under the handle
+    // lock (as OpenHamlibRig does). Each goes through rigCallbackGate_ since
+    // the controller can outlive this frame.
+    auto gate = rigCallbackGate_;
+    freqCtrl->onRigError += [this, gate, source = std::weak_ptr<IRigController>(freqCtrl)](IRigController*, std::string const& err)
+    {
+        gate->run([&]() {
+            CallAfter([this, source, err]() {
+                if (!IsCurrentRigErrorSource(source, snapshotRigFrequencyController()))
+                    return;
+                // TRANSLATORS: %s is the error message from the radio link.
+                wxString fullErr = wxString::Format(_("Radio link error: %s"), wxString::FromUTF8(err.c_str()));
+                wxMessageBox(fullErr, _("Error"), wxOK | wxICON_ERROR, this);
+            });
+        });
+    };
+
+    freqCtrl->onRigConnected += [this, gate](IRigController* ptr) {
+        gate->run([&]() { onRadioConnected_(ptr); });
+    };
+
+    freqCtrl->onRigDisconnected += [this, gate](IRigController* ptr) {
+        gate->run([&]() { onRadioDisconnected_(ptr); });
+    };
+
+    freqCtrl->onFreqModeChange += [this, gate](IRigFrequencyController* ptr, uint64_t freq, IRigFrequencyController::Mode mode) {
+        gate->run([&]() { onFrequencyModeChange_(ptr, freq, mode); });
+    };
+
+    pttCtrl->onPttChange += [this, gate](IRigPttController*, bool state) {
+        gate->run([&]() { onRigPttChange_(state); });
+    };
+
+    // Remember the audio facet and publish before
+    // connecting: onRadioConnected_() may look the controller up immediately.
+    linkAudioIO_ = audioIo;
+    publishRigFrequencyController(freqCtrl);
+    publishRigPttController(pttCtrl);
+    freqCtrl->connect();
 }
 
 #if defined(WIN32)

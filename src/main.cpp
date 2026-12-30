@@ -75,6 +75,7 @@ static void waitWhileTestAgentHoldsOnOff_()
 }
 #endif // defined(ENABLE_TEST_AGENT)
 #include "audio/AudioEngineFactory.h"
+#include "rig_control/LinkAudioDevice.h"
 #include "pipeline/TxRxThread.h"
 #include "reporting/pskreporter.h"
 #include "reporting/FreeDVReporter.h"
@@ -1526,17 +1527,7 @@ void MainFrame::loadConfiguration_()
 
     // Ensure that sound card count is correct. Otherwise the Audio Options won't show
     // the correct devices prior to start.
-    bool hasSoundCard1InDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName != "none";
-    bool hasSoundCard1OutDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName != "none";
-    bool hasSoundCard2InDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard2In.deviceName != "none";
-    bool hasSoundCard2OutDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard2Out.deviceName != "none";
-
-    g_nSoundCards.store(0, std::memory_order_release);
-    if (hasSoundCard1InDevice && hasSoundCard1OutDevice) {
-        g_nSoundCards.store(1, std::memory_order_release);
-        if (hasSoundCard2InDevice && hasSoundCard2OutDevice)
-            g_nSoundCards.store(2, std::memory_order_release);
-    }
+    g_nSoundCards.store(countSoundCards_(), std::memory_order_release);
 
     // Update the reporting list as needed.
     updateReportingFreqList_();
@@ -2836,7 +2827,8 @@ void MainFrame::OnTimer(wxTimerEvent &evt)
                     m_cboLastReportedCallsigns->SetText(rxCallsign);
                     m_cboLastReportedCallsigns->Enable(m_lastReportedCallsignListView->GetItemCount() > 0);
 
-                    if (wxGetApp().appConfiguration.rigControlConfiguration.hamlibUseForPTT)
+                    if (wxGetApp().appConfiguration.rigControlConfiguration.hamlibUseForPTT ||
+                        wxGetApp().appConfiguration.rigControlConfiguration.linkRadioEnabled)
                     {
                         auto rigController = snapshotRigFrequencyController();
                         if (rigController != nullptr)
@@ -3381,6 +3373,12 @@ void MainFrame::performFreeDVOn_()
 
             startRxStream();
 
+            if (!m_RxRunning.load(std::memory_order_acquire) && linkAudioIO_)
+            {
+                // The link radio is opened with the audio, so it's closed with it too.
+                closeRigControllers_();
+            }
+
             if (m_RxRunning.load(std::memory_order_acquire))
             {
                 // Enable Tune button if TX is valid.
@@ -3677,6 +3675,13 @@ void MainFrame::openRigControllers_()
     // performFreeDVOff_()), and still holding its serial port.
     waitForRigDisconnect_();
 
+    // A networked "link" radio (K4 Remote / TCI) is opened earlier, in
+    // startRxStream(), so its audio can back the radio-side sound devices.
+    if (wxGetApp().appConfiguration.rigControlConfiguration.linkRadioEnabled)
+    {
+        return;
+    }
+
     // attempt to start PTT ......
     if (wxGetApp().appConfiguration.rigControlConfiguration.hamlibUseForPTT)
     {
@@ -3764,6 +3769,10 @@ void MainFrame::closeRigControllers_()
         ptr = nullptr;
         prom.set_value();
     }).detach();
+
+    // Drop our reference to the link audio facet. Any LinkAudioDevices hold
+    // the controller alive until the audio stream stops.
+    linkAudioIO_.reset();
 }
 
 void MainFrame::startSessionTimers_()
@@ -3967,6 +3976,12 @@ void MainFrame::applySettingsWhileRunning_(uint32_t effects)
     bool reopenRig = (effects & ConfigChange::RECONNECTS_RADIO) != 0;
     bool reopenPttInput = (effects & ConfigChange::REOPENS_PTT_INPUT) != 0;
 
+    // A link radio is its own sound device: neither can be reopened alone.
+    if (linkAudioIO_ || wxGetApp().appConfiguration.rigControlConfiguration.linkRadioEnabled)
+    {
+        restartAudio = reopenRig = restartAudio || reopenRig;
+    }
+
     // FreeDV Reporter is reconnected only if something it's told about this
     // station changed, so it isn't dropped from the list over, say, a new
     // UDP port.
@@ -4098,7 +4113,7 @@ void MainFrame::updateRadioSidebandSelection_()
 void MainFrame::updateRadioSidebandStatus_()
 {
     auto& config = wxGetApp().appConfiguration.rigControlConfiguration;
-    const bool catEnabled = config.hamlibUseForPTT.get()
+    const bool catEnabled = config.hamlibUseForPTT.get() || config.linkRadioEnabled.get()
 #if defined(WIN32)
         || config.useOmniRig.get()
 #endif
@@ -4586,6 +4601,16 @@ void MainFrame::startRxStream()
         // FIFO sizes, which isn't recommended for real-time operation), we will
         // definitely lose audio.
         constexpr int MAX_INCOMING_AUDIO_SEC = 75;
+        if (wxGetApp().appConfiguration.rigControlConfiguration.linkRadioEnabled)
+        {
+            // The radio's side of the audio is the link's, at the link's rate
+            // (12 kHz for the K4, 48 kHz over TCI). The devices set the exact
+            // figure below; this is for sizing the FIFOs.
+            constexpr int LINK_RATE = 48000;
+            wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate = LINK_RATE;
+            if (g_nSoundCards.load(std::memory_order_acquire) == 2)
+                wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.sampleRate = LINK_RATE;
+        }
         int m_fifoSize_ms = wxGetApp().appConfiguration.fifoSizeMs;
         int soundCard1InFifoSizeSamples = MAX_INCOMING_AUDIO_SEC * wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate;
 
@@ -4637,6 +4662,17 @@ void MainFrame::startRxStream()
         log_debug("fifoSize_ms: %d infifo1: %d/outfilo1 %d",
                 wxGetApp().appConfiguration.fifoSizeMs.get(), soundCard1InFifoSizeSamples, soundCard1OutFifoSizeSamples);
 
+        // Networked "link" radio (K4 Remote / TCI): open the rig here, before
+        // the radio-side sound devices, so the link can back them (K4 audio).
+        // openRigControllers_() skips the link rig since it is opened here.
+        if (wxGetApp().appConfiguration.rigControlConfiguration.linkRadioEnabled &&
+            g_nSoundCards.load(std::memory_order_acquire) != 0)
+        {
+            // The last session's may still be closing.
+            waitForRigDisconnect_();
+            OpenLinkRig();
+        }
+
         if (g_nSoundCards.load(std::memory_order_acquire) == 0)
         {
             executeOnUiThreadAndWait_([&]() {
@@ -4652,7 +4688,7 @@ void MainFrame::startRxStream()
         {
             // RX-only setup.
             // Note: we assume 2 channels, but IAudioEngine will automatically downgrade to 1 channel if needed.
-            publishSoundDevice(rxInSoundDevice, engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName, IAudioEngine::AUDIO_ENGINE_IN, wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate, 2));
+            publishSoundDevice(rxInSoundDevice, linkAudioIO_ ? std::shared_ptr<IAudioDevice>(std::make_shared<LinkAudioDevice>(linkAudioIO_, LinkAudioDevice::Input, 2)) : engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName, IAudioEngine::AUDIO_ENGINE_IN, wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate, 2));
             publishSoundDevice(rxOutSoundDevice, engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName, IAudioEngine::AUDIO_ENGINE_OUT, wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.sampleRate, 2));
 
             bool failed = false;
@@ -4741,7 +4777,7 @@ void MainFrame::startRxStream()
                 txInSoundDevice->start();
             }
 
-            publishSoundDevice(txOutSoundDevice, engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName, IAudioEngine::AUDIO_ENGINE_OUT, wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.sampleRate, 2));
+            publishSoundDevice(txOutSoundDevice, linkAudioIO_ ? std::shared_ptr<IAudioDevice>(std::make_shared<LinkAudioDevice>(linkAudioIO_, LinkAudioDevice::Output, 2)) : engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName, IAudioEngine::AUDIO_ENGINE_OUT, wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.sampleRate, 2));
 
             if (!txOutSoundDevice && !failed)
             {
@@ -4773,7 +4809,7 @@ void MainFrame::startRxStream()
                 txOutSoundDevice->start();
             }
 
-            publishSoundDevice(rxInSoundDevice, engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName, IAudioEngine::AUDIO_ENGINE_IN, wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate, 2));
+            publishSoundDevice(rxInSoundDevice, linkAudioIO_ ? std::shared_ptr<IAudioDevice>(std::make_shared<LinkAudioDevice>(linkAudioIO_, LinkAudioDevice::Input, 2)) : engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName, IAudioEngine::AUDIO_ENGINE_IN, wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate, 2));
 
             publishSoundDevice(rxOutSoundDevice, engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard2Out.deviceName, IAudioEngine::AUDIO_ENGINE_OUT, wxGetApp().appConfiguration.audioConfiguration.soundCard2Out.sampleRate, 2));
 
@@ -5075,6 +5111,21 @@ void MainFrame::startRxStream()
     }
 }
 
+int MainFrame::countSoundCards_()
+{
+    auto& audio = wxGetApp().appConfiguration.audioConfiguration;
+    auto isSet = [](wxString const& name) { return !name.IsEmpty() && name != "none"; };
+    const bool link = wxGetApp().appConfiguration.rigControlConfiguration.linkRadioEnabled;
+    const bool in1 = isSet(audio.soundCard1In.deviceName);
+    const bool out1 = isSet(audio.soundCard1Out.deviceName);
+    const bool both2 = isSet(audio.soundCard2In.deviceName) && isSet(audio.soundCard2Out.deviceName);
+
+    // Card 1 is the radio's, except that when only receiving its output is
+    // the speaker.
+    if (both2 && (link || (in1 && out1))) return 2;
+    return (link || in1) && out1 ? 1 : 0;
+}
+
 bool MainFrame::validateSoundCardSetup(bool silent)
 {
     bool canRun = true;
@@ -5104,31 +5155,25 @@ bool MainFrame::validateSoundCardSetup(bool silent)
     };
     engine->start();
 
-    bool hasSoundCard1InDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName != "none";
-    bool hasSoundCard1OutDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName != "none";
-    bool hasSoundCard2InDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard2In.deviceName != "none";
-    bool hasSoundCard2OutDevice = wxGetApp().appConfiguration.audioConfiguration.soundCard2Out.deviceName != "none";
-
-    g_nSoundCards.store(0, std::memory_order_release);
-    if (hasSoundCard1InDevice && hasSoundCard1OutDevice) {
-        g_nSoundCards.store(1, std::memory_order_release);
-        if (hasSoundCard2InDevice && hasSoundCard2OutDevice)
-            g_nSoundCards.store(2, std::memory_order_release);
-    }
+    g_nSoundCards.store(countSoundCards_(), std::memory_order_release);
 
     // For the purposes of validation, number of channels isn't necessary.
-    auto soundCard1InDevice = engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName, IAudioEngine::AUDIO_ENGINE_IN, wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate, 1);
-    auto soundCard1OutDevice = engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName, IAudioEngine::AUDIO_ENGINE_OUT, wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.sampleRate, 1);
+    // With a link radio, the radio's own sound devices aren't used.
+    const bool link = wxGetApp().appConfiguration.rigControlConfiguration.linkRadioEnabled;
+    const bool useCard1In = !link;
+    const bool useCard1Out = !link || g_nSoundCards.load(std::memory_order_acquire) != 2;
+    auto soundCard1InDevice = !useCard1In ? nullptr : engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName, IAudioEngine::AUDIO_ENGINE_IN, wxGetApp().appConfiguration.audioConfiguration.soundCard1In.sampleRate, 1);
+    auto soundCard1OutDevice = !useCard1Out ? nullptr : engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName, IAudioEngine::AUDIO_ENGINE_OUT, wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.sampleRate, 1);
     auto soundCard2InDevice = engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard2In.deviceName, IAudioEngine::AUDIO_ENGINE_IN, wxGetApp().appConfiguration.audioConfiguration.soundCard2In.sampleRate, 1);
     auto soundCard2OutDevice = engine->getAudioDevice(wxGetApp().appConfiguration.audioConfiguration.soundCard2Out.deviceName, IAudioEngine::AUDIO_ENGINE_OUT, wxGetApp().appConfiguration.audioConfiguration.soundCard2Out.sampleRate, 1);
 
     wxString failedDeviceName;
-    if (wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName != "none" && !soundCard1InDevice)
+    if (useCard1In && wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName != "none" && !soundCard1InDevice)
     {
         failedDeviceName = wxGetApp().appConfiguration.audioConfiguration.soundCard1In.deviceName.get();
         canRun = false;
     }
-    else if (canRun && wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName != "none" && !soundCard1OutDevice)
+    else if (canRun && useCard1Out && wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName != "none" && !soundCard1OutDevice)
     {
         failedDeviceName = wxGetApp().appConfiguration.audioConfiguration.soundCard1Out.deviceName.get();
         canRun = false;
@@ -5178,8 +5223,8 @@ bool MainFrame::validateSoundCardSetup(bool silent)
             bool isAnalog;
         };
         DeviceToCheck devicesToCheck[] = {
-            { audioConfig.soundCard1In.deviceName, audioConfig.soundCard1In.sampleRate, false },
-            { audioConfig.soundCard1Out.deviceName, audioConfig.soundCard1Out.sampleRate, oneSoundCard },
+            { useCard1In ? audioConfig.soundCard1In.deviceName.get() : wxString("none"), audioConfig.soundCard1In.sampleRate, false },
+            { useCard1Out ? audioConfig.soundCard1Out.deviceName.get() : wxString("none"), audioConfig.soundCard1Out.sampleRate, oneSoundCard },
             { audioConfig.soundCard2In.deviceName, audioConfig.soundCard2In.sampleRate, true },
             { audioConfig.soundCard2Out.deviceName, audioConfig.soundCard2Out.sampleRate, true },
         };

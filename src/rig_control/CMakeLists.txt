@@ -3,9 +3,18 @@ add_library(fdv_rig_control STATIC
     SerialPortRigController.cpp
     SerialPortInRigController.cpp
     SerialPortOutRigController.cpp
+    TciClient.cpp
+    TciRigController.cpp
+    K4Protocol.cpp
+    K4Transport.cpp
+    K4Tls.cpp
+    K4AudioCodec.cpp
+    K4TxGuard.cpp
+    K4RigController.cpp
+    LinkAudioDevice.cpp
 )
 
-target_include_directories(fdv_rig_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/..)
+target_include_directories(fdv_rig_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/.. ${CMAKE_CURRENT_SOURCE_DIR}/../audio)
 
 if(HAMLIB_ADD_DEPENDENCY)
 add_dependencies(fdv_rig_control hamlib)
@@ -17,8 +26,19 @@ add_subdirectory(omnirig)
 target_link_libraries(fdv_rig_control PUBLIC fdv_rig_control_omnirig)
 endif(WIN32)
 
-target_link_libraries(fdv_rig_control PUBLIC FreeDVBackend::fdv_util)
+target_link_libraries(fdv_rig_control PUBLIC FreeDVBackend::fdv_util ${CMAKE_DL_LIBS})
 target_compile_options(fdv_rig_control PRIVATE ${WARNINGS_AS_ERRORS_FLAGS})
+
+# LinkAudioDevice.cpp includes audio/IAudioDevice.h, which pulls in wxWidgets
+# (AudioDeviceSpecification.h -> wx/string.h). Give this library the same
+# wxWidgets include/dependency setup the audio library uses.
+if(BOOTSTRAP_WXWIDGETS)
+    add_dependencies(fdv_rig_control wx::core wx::base wx::aui wx::html wx::net wx::adv wx::propgrid)
+    target_compile_definitions(fdv_rig_control PRIVATE ${WXBUILD_BUILD_DEFS})
+    target_include_directories(fdv_rig_control PRIVATE ${WXBUILD_INCLUDES})
+else(BOOTSTRAP_WXWIDGETS)
+    target_include_directories(fdv_rig_control PRIVATE ${wxWidgets_INCLUDE_DIRS})
+endif(BOOTSTRAP_WXWIDGETS)
 
 if(UNITTEST)
 if(WIN32)

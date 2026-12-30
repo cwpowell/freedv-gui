@@ -69,6 +69,20 @@ public:
     ConfigurationDataElement<bool> totTimerEnabled;
     ConfigurationDataElement<int>  totTimerSecs;
 
+    // Networked "link" radio: CAT + PTT + audio over one TCP/WebSocket link
+    // (Elecraft K4 Remote, or TCI for the K3 / FT-991a). When enabled, the
+    // radio-side sound card is replaced by the link and the user picks only
+    // a microphone and speaker.
+    ConfigurationDataElement<bool>         linkRadioEnabled;
+    ConfigurationDataElement<unsigned int> linkRadioType;      // 0=K4 Remote; TCI: 1=K3, 2=FT-991a, 3=K4 Companion, 4=other
+    ConfigurationDataElement<wxString>     linkRadioHost;
+    ConfigurationDataElement<unsigned int> linkRadioPort;
+    ConfigurationDataElement<wxString>     linkRadioPassword;  // K4 only; stored locally
+    ConfigurationDataElement<bool>         linkRadioK4Encrypt; // K4 only: TLS, on port 9204
+    ConfigurationDataElement<unsigned int> linkRadioK4Opus;    // K4 only: 0 = uncompressed audio (EM1), 1 = Opus (EM3)
+    ConfigurationDataElement<unsigned int> linkRadioK4TxLevel; // K4 only: percent
+    ConfigurationDataElement<unsigned int> linkRadioBandwidth; // receive bandwidth in Hz while FreeDV's running, 0 = leave alone
+
     virtual void load(wxConfigBase* config) override;
     virtual void save(wxConfigBase* config) override;
 };

@@ -87,6 +87,7 @@
 #include "rig_control/SerialPortOutRigController.h"
 #include "rig_control/SerialPortInRigController.h"
 #include "rig_control/CallbackGate.h"
+#include "rig_control/LinkAudioIO.h"
 #include "reporting/IReporter.h"
 #include "reporting/FreeDVReporter.h"
 #include "freedv_interface.h"
@@ -383,6 +384,13 @@ class MainFrame : public TopFrame
         bool                    txChangeoverOccurring_;
         
         bool                    OpenHamlibRig();
+        void                    OpenLinkRig();
+        // 0: not set up, 1: receive only, 2: receive and transmit. A link radio
+        // stands in for the radio's own sound devices, which needn't be set.
+        static int              countSoundCards_();
+        // Audio facet of an active networked "link" radio (K4 Remote / TCI),
+        // non-null only while a link rig that carries audio is open.
+        std::shared_ptr<LinkAudioIO> linkAudioIO_;
 #if defined(WIN32)
         void                    OpenOmniRig();
 #endif // defined(WIN32)

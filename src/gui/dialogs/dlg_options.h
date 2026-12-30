@@ -103,6 +103,23 @@ class OptionsDlg : public wxDialog
         /* Radio tab - VOX PTT Settings */
         wxCheckBox* m_ckLeftChannelVoxTone;
 
+        /* Radio tab - Network Radio Settings */
+        wxCheckBox   *m_ckUseLinkRadio;
+        wxComboBox   *m_cbLinkRadioType;
+        wxTextCtrl   *m_tcLinkRadioHost;
+        wxTextCtrl   *m_tcLinkRadioPort;
+        wxStaticText *m_stLinkRadioPassword;
+        wxTextCtrl   *m_tcLinkRadioPassword;
+        wxCheckBox   *m_ckLinkRadioK4Encrypt;
+        wxStaticText *m_stLinkRadioK4Audio;
+        wxComboBox   *m_cbLinkRadioK4Audio;
+        wxComboBox   *m_cbLinkRadioBandwidth;
+        wxStaticText *m_stLinkRadioK4TxLevel;
+        wxTextCtrl   *m_tcLinkRadioK4TxLevel;
+        wxButton     *m_btnLinkRadioK4Calibrate;
+        wxStaticText *m_stLinkRadioRxAudio;
+        wxStaticText *m_stLinkRadioTxAudio;
+
         /* Radio tab - Hamlib Settings */
         wxCheckBox *m_ckUseHamlibPTT;
         wxComboBox *m_cbRigName;
@@ -300,6 +317,10 @@ class OptionsDlg : public wxDialog
         void OnChooseCsvLogFilePath(wxCommandEvent& event);
 
         /* Radio tab event handlers */
+        void PTTUseLinkRadioClicked(wxCommandEvent& event);
+        void LinkRadioTypeChanged(wxCommandEvent& event);
+        void LinkRadioK4EncryptClicked(wxCommandEvent& event);
+        void LinkRadioK4CalibrateClicked(wxCommandEvent& event);
         void PTTUseHamLibClicked(wxCommandEvent& event);
         void PTTUseSerialClicked(wxCommandEvent& event);
 #if defined(WIN32)
@@ -329,6 +350,7 @@ class OptionsDlg : public wxDialog
          void updateToneState();
          void updateRigControlState();
          void updateRadioControlState();
+         void updateAudioControlState();
          void populatePortList();
          void populateBaudRateList(int min = 0, int max = 0);
 

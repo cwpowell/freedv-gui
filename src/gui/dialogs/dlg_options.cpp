@@ -25,6 +25,7 @@
 #include <wx/scrolwin.h>
 #include <wx/numformatter.h>
 #include "dlg_options.h"
+#include "rig_control/K4RigController.h"
 
 #ifdef __WXMSW__
 #include <wx/msw/registry.h>
@@ -150,6 +151,11 @@ extern std::atomic<bool>   g_tx;
 extern std::atomic<int>    g_dump_fifo_state;
 extern wxConfigBase *pConfig;
 
+// Default ports, in the order of /LinkRadio/Type: K4 Remote, then the TCI servers
+// of k3panel, FT-991a-Companion, K4 Companion and ExpertSDR (or others like it).
+static constexpr unsigned int LINK_RADIO_PORTS[] = { 9205, 40002, 40003, 40001, 50001 };
+static constexpr unsigned int K4_ENCRYPTED_PORT = 9204;
+
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=--=-=-=-=
 // Class OptionsDlg
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=--=-=-=-=
@@ -216,6 +222,65 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
     sizerRadio->Add(
         addRunningNote_(m_radioTab, _("FreeDV is running: CAT and PTT port changes reconnect to the radio when applied."), "runningNoteRadio"),
         0, static_cast<int>(wxEXPAND) | static_cast<int>(wxLEFT) | static_cast<int>(wxRIGHT), RUNNING_NOTE_BORDER);
+
+    // Network radio: CAT, PTT and audio over one connection
+    wxStaticBox* linkBox = new wxStaticBox(m_radioTab, wxID_ANY, _("Network Radio (TCI or K4 Remote)"));
+    wxStaticBoxSizer* sizerLink = new wxStaticBoxSizer(linkBox, wxVERTICAL);
+    m_ckUseLinkRadio = new wxCheckBox(linkBox, wxID_ANY, _("Use a network radio for CAT, PTT and radio audio"));
+    sizerLink->Add(m_ckUseLinkRadio, 0, wxALL, 5);
+    wxFlexGridSizer* linkGrid = new wxFlexGridSizer(4, 5, 10);
+    linkGrid->AddGrowableCol(1);
+    linkGrid->AddGrowableCol(3);
+    linkGrid->Add(new wxStaticText(linkBox, wxID_ANY, _("Radio:")), 0, wxALIGN_CENTER_VERTICAL);
+    m_cbLinkRadioType = new wxComboBox(linkBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, NULL, wxCB_DROPDOWN | wxCB_READONLY);
+    // In the order of /LinkRadio/Type.
+    m_cbLinkRadioType->Append(_("Elecraft K4 (direct, K4 Remote)"));
+    m_cbLinkRadioType->Append(_("Elecraft K3 (TCI, k3panel)"));
+    m_cbLinkRadioType->Append(_("Yaesu FT-991A (TCI, FT-991a-Companion)"));
+    m_cbLinkRadioType->Append(_("Elecraft K4 (TCI, K4 Companion)"));
+    m_cbLinkRadioType->Append(_("Other radio (TCI server, untested)"));
+    linkGrid->Add(m_cbLinkRadioType, 1, wxEXPAND);
+    m_stLinkRadioPassword = new wxStaticText(linkBox, wxID_ANY, _("K4 password:"));
+    linkGrid->Add(m_stLinkRadioPassword, 0, wxALIGN_CENTER_VERTICAL);
+    m_tcLinkRadioPassword = new wxTextCtrl(linkBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
+    linkGrid->Add(m_tcLinkRadioPassword, 1, wxEXPAND);
+    linkGrid->Add(new wxStaticText(linkBox, wxID_ANY, _("Address:")), 0, wxALIGN_CENTER_VERTICAL);
+    m_tcLinkRadioHost = new wxTextCtrl(linkBox, wxID_ANY);
+    m_tcLinkRadioHost->SetToolTip(_("127.0.0.1 for a panel on this computer, or the K4's own address"));
+    linkGrid->Add(m_tcLinkRadioHost, 1, wxEXPAND);
+    linkGrid->Add(new wxStaticText(linkBox, wxID_ANY, _("Port:")), 0, wxALIGN_CENTER_VERTICAL);
+    m_tcLinkRadioPort = new wxTextCtrl(linkBox, wxID_ANY);
+    m_tcLinkRadioPort->SetToolTip(_("As shown in the panel's TCI settings"));
+    linkGrid->Add(m_tcLinkRadioPort, 1, wxEXPAND);
+    linkGrid->Add(new wxStaticText(linkBox, wxID_ANY, _("Receive bandwidth:")), 0, wxALIGN_CENTER_VERTICAL);
+    m_cbLinkRadioBandwidth = new wxComboBox(linkBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, NULL, wxCB_DROPDOWN | wxCB_READONLY);
+    m_cbLinkRadioBandwidth->SetToolTip(_("Set on the radio when the modem starts. The radio's own is put back when it stops."));
+    m_cbLinkRadioBandwidth->Append(_("Leave alone"));
+    for (int hz : { 2000, 2400, 2800, 3000, 3200 })
+        m_cbLinkRadioBandwidth->Append(wxString::Format(wxT("%d Hz"), hz));
+    linkGrid->Add(m_cbLinkRadioBandwidth, 1, wxEXPAND);
+    m_stLinkRadioK4Audio = new wxStaticText(linkBox, wxID_ANY, _("K4 audio:"));
+    linkGrid->Add(m_stLinkRadioK4Audio, 0, wxALIGN_CENTER_VERTICAL);
+    m_cbLinkRadioK4Audio = new wxComboBox(linkBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, NULL, wxCB_DROPDOWN | wxCB_READONLY);
+    // In the order of /LinkRadio/K4Opus.
+    m_cbLinkRadioK4Audio->Append(_("Uncompressed (best)"));
+    m_cbLinkRadioK4Audio->Append(_("Opus (for a slow connection)"));
+    linkGrid->Add(m_cbLinkRadioK4Audio, 1, wxEXPAND);
+    m_stLinkRadioK4TxLevel = new wxStaticText(linkBox, wxID_ANY, _("K4 TX level %:"));
+    linkGrid->Add(m_stLinkRadioK4TxLevel, 0, wxALIGN_CENTER_VERTICAL);
+    m_tcLinkRadioK4TxLevel = new wxTextCtrl(linkBox, wxID_ANY);
+    m_tcLinkRadioK4TxLevel->SetToolTip(_("Raise it until the K4's ALC meter just reaches 4 or 5 bars. FreeDV turns itself down if ALC goes higher."));
+    m_btnLinkRadioK4Calibrate = new wxButton(linkBox, wxID_ANY, _("Calibrate"));
+    m_btnLinkRadioK4Calibrate->SetToolTip(_("Finds the level with a tone in the K4's TEST mode, so nothing goes on the air. Start the modem first."));
+    wxBoxSizer* levelSizer = new wxBoxSizer(wxHORIZONTAL);
+    levelSizer->Add(m_tcLinkRadioK4TxLevel, 1, wxALIGN_CENTER_VERTICAL);
+    levelSizer->Add(m_btnLinkRadioK4Calibrate, 0, static_cast<int>(wxALIGN_CENTER_VERTICAL) | static_cast<int>(wxLEFT), 5);
+    linkGrid->Add(levelSizer, 1, wxEXPAND);
+    sizerLink->Add(linkGrid, 0, static_cast<int>(wxEXPAND) | static_cast<int>(wxLEFT) | static_cast<int>(wxRIGHT) | static_cast<int>(wxBOTTOM), 5);
+    m_ckLinkRadioK4Encrypt = new wxCheckBox(linkBox, wxID_ANY, _("Encrypt the K4 connection (port 9204)"));
+    m_ckLinkRadioK4Encrypt->SetToolTip(_("TLS, with the K4's password as the key. Needs OpenSSL 3 on this computer."));
+    sizerLink->Add(m_ckLinkRadioK4Encrypt, 0, static_cast<int>(wxLEFT) | static_cast<int>(wxBOTTOM), 5);
+    sizerRadio->Add(sizerLink, 0, static_cast<int>(wxEXPAND) | static_cast<int>(wxALL), 5);
 
     // Hamlib settings
     wxStaticBox* hamlibBox = new wxStaticBox(m_radioTab, wxID_ANY, _("Hamlib Settings"));
@@ -825,6 +890,9 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
             addRunningNote_(m_rxAudioTab, _("FreeDV is running: changes on this page briefly restart the audio when applied."), "runningNoteRxAudio"),
             0, static_cast<int>(wxEXPAND) | static_cast<int>(wxALL), RUNNING_NOTE_BORDER);
 
+        m_stLinkRadioRxAudio = new wxStaticText(m_rxAudioTab, wxID_ANY, _("The network radio on the Radio page supplies the radio's audio, so only the speaker is needed here."));
+        sizerRxAudio->Add(m_stLinkRadioRxAudio, 0, wxALL, 5);
+
         // SC1 In
         sizerRxAudio->Add(new wxStaticText(m_rxAudioTab, wxID_ANY, _("Input To Computer From Radio:")), 0, wxLEFT | wxTOP, 5);
         {
@@ -889,6 +957,9 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
 
         m_ckTxReceiveOnly = new wxCheckBox(m_txAudioTab, wxID_ANY, _("Receive only (I will not be transmitting)"));
         sizerTxAudio->Add(m_ckTxReceiveOnly, 0, wxALL, 5);
+
+        m_stLinkRadioTxAudio = new wxStaticText(m_txAudioTab, wxID_ANY, _("The network radio on the Radio page takes the transmit audio, so only the microphone is needed here."));
+        sizerTxAudio->Add(m_stLinkRadioTxAudio, 0, wxALL, 5);
 
         // SC2 In
         sizerTxAudio->Add(new wxStaticText(m_txAudioTab, wxID_ANY, _("Input From Microphone To Computer:")), 0, wxLEFT | wxTOP, 5);
@@ -1259,6 +1330,16 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
     m_notebook->SetName("settings.notebook");
     m_ckHalfDuplex->SetName("settings.ckHalfDuplex");
     m_ckLeftChannelVoxTone->SetName("settings.ckLeftChannelVoxTone");
+    m_ckUseLinkRadio->SetName("settings.ckUseLinkRadio");
+    m_cbLinkRadioType->SetName("settings.cbLinkRadioType");
+    m_tcLinkRadioHost->SetName("settings.tcLinkRadioHost");
+    m_tcLinkRadioPort->SetName("settings.tcLinkRadioPort");
+    m_tcLinkRadioPassword->SetName("settings.tcLinkRadioPassword");
+    m_ckLinkRadioK4Encrypt->SetName("settings.ckLinkRadioK4Encrypt");
+    m_cbLinkRadioK4Audio->SetName("settings.cbLinkRadioK4Audio");
+    m_cbLinkRadioBandwidth->SetName("settings.cbLinkRadioBandwidth");
+    m_btnLinkRadioK4Calibrate->SetName("settings.btnLinkRadioK4Calibrate");
+    m_tcLinkRadioK4TxLevel->SetName("settings.tcLinkRadioK4TxLevel");
     m_ckUseHamlibPTT->SetName("settings.ckUseHamlibPTT");
     m_cbRigName->SetName("settings.cbRigName");
     m_cbSerialPort->SetName("settings.cbSerialPort");
@@ -1412,6 +1493,10 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
     m_freqListRemove->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(OptionsDlg::OnReportingFreqRemove), NULL, this);
 
     // Radio tab events
+    m_ckUseLinkRadio->Bind(wxEVT_CHECKBOX, &OptionsDlg::PTTUseLinkRadioClicked, this);
+    m_ckLinkRadioK4Encrypt->Bind(wxEVT_CHECKBOX, &OptionsDlg::LinkRadioK4EncryptClicked, this);
+    m_btnLinkRadioK4Calibrate->Bind(wxEVT_BUTTON, &OptionsDlg::LinkRadioK4CalibrateClicked, this);
+    m_cbLinkRadioType->Bind(wxEVT_COMBOBOX, &OptionsDlg::LinkRadioTypeChanged, this);
     m_ckUseHamlibPTT->Connect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(OptionsDlg::PTTUseHamLibClicked), NULL, this);
     m_ckUseSerialPTT->Connect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(OptionsDlg::PTTUseSerialClicked), NULL, this);
 #if defined(WIN32)
@@ -1562,6 +1647,32 @@ void OptionsDlg::ExchangeData(int inout, bool storePersistent)
         populatePortList();
         m_ckLeftChannelVoxTone->SetValue(editedConfig_.rigControlConfiguration.leftChannelVoxTone);
 
+        {
+            auto& rig = editedConfig_.rigControlConfiguration;
+            const unsigned int type = std::min<unsigned int>(rig.linkRadioType, 4);
+            m_ckUseLinkRadio->SetValue(rig.linkRadioEnabled);
+            m_cbLinkRadioType->SetSelection((int)type);
+            m_tcLinkRadioHost->SetValue(rig.linkRadioHost);
+            // The K4's port is the setting's default, whatever the radio.
+            const unsigned int port = rig.linkRadioPort;
+            m_tcLinkRadioPort->SetValue(wxString::Format(wxT("%u"),
+                type != 0 && port == LINK_RADIO_PORTS[0] ? LINK_RADIO_PORTS[type] : port));
+            m_tcLinkRadioPassword->SetValue(rig.linkRadioPassword);
+            m_ckLinkRadioK4Encrypt->SetValue(rig.linkRadioK4Encrypt);
+            m_cbLinkRadioK4Audio->SetSelection(rig.linkRadioK4Opus ? 1 : 0);
+            if (rig.linkRadioBandwidth.get() == 0)
+            {
+                m_cbLinkRadioBandwidth->SetSelection(0);
+            }
+            else
+            {
+                const wxString width = wxString::Format(wxT("%u Hz"), rig.linkRadioBandwidth.get());
+                if (m_cbLinkRadioBandwidth->FindString(width) == wxNOT_FOUND) m_cbLinkRadioBandwidth->Append(width);
+                m_cbLinkRadioBandwidth->SetSelection(m_cbLinkRadioBandwidth->FindString(width));
+            }
+            m_tcLinkRadioK4TxLevel->SetValue(wxString::Format(wxT("%u"), rig.linkRadioK4TxLevel.get()));
+        }
+
         m_ckUseHamlibPTT->SetValue(editedConfig_.rigControlConfiguration.hamlibUseForPTT);
         m_cbRigName->SetSelection(wxGetApp().m_intHamlibRig);
         resetIcomCIVStatus();
@@ -1695,12 +1806,7 @@ void OptionsDlg::ExchangeData(int inout, bool storePersistent)
                 selectListDevice(m_lcSoundCard1OutDevice, m_tcSoundCard1OutDevice, editedConfig_.audioConfiguration.soundCard2Out.deviceName);
                 selectListDevice(m_lcSoundCard2OutDevice, m_tcSoundCard2OutDevice, editedConfig_.audioConfiguration.soundCard1Out.deviceName);
             }
-            m_lcSoundCard2InDevice->Enable(!rxOnly);
-            m_tcSoundCard2InDevice->Enable(!rxOnly);
-            m_lcSoundCard2OutDevice->Enable(!rxOnly);
-            m_tcSoundCard2OutDevice->Enable(!rxOnly);
-            m_btnSoundCard2InTest->Enable(!rxOnly);
-            m_btnSoundCard2OutTest->Enable(!rxOnly);
+            updateAudioControlState();
         }
 
         m_ckHalfDuplex->SetValue(editedConfig_.halfDuplexMode);
@@ -2057,6 +2163,27 @@ void OptionsDlg::ExchangeData(int inout, bool storePersistent)
 
         // Radio tab settings
         editedConfig_.rigControlConfiguration.leftChannelVoxTone = m_ckLeftChannelVoxTone->GetValue();
+
+        editedConfig_.rigControlConfiguration.linkRadioEnabled = m_ckUseLinkRadio->GetValue();
+        editedConfig_.rigControlConfiguration.linkRadioType = (unsigned int)std::max(0, m_cbLinkRadioType->GetSelection());
+        editedConfig_.rigControlConfiguration.linkRadioHost = m_tcLinkRadioHost->GetValue().Trim(true).Trim(false);
+        if (ReadWholeNumber(m_tcLinkRadioPort->GetValue(), number) && number >= 1 && number <= 65535)
+        {
+            editedConfig_.rigControlConfiguration.linkRadioPort = (unsigned int)number;
+        }
+        editedConfig_.rigControlConfiguration.linkRadioPassword = m_tcLinkRadioPassword->GetValue();
+        editedConfig_.rigControlConfiguration.linkRadioK4Encrypt = m_ckLinkRadioK4Encrypt->GetValue();
+        {
+            unsigned long width = 0;         // "Leave alone" isn't a number
+            if (m_cbLinkRadioBandwidth->GetSelection() > 0)
+                m_cbLinkRadioBandwidth->GetStringSelection().BeforeFirst(wxT(' ')).ToULong(&width);
+            editedConfig_.rigControlConfiguration.linkRadioBandwidth = (unsigned int)width;
+        }
+        editedConfig_.rigControlConfiguration.linkRadioK4Opus = m_cbLinkRadioK4Audio->GetSelection() == 1 ? 1u : 0u;
+        if (ReadWholeNumber(m_tcLinkRadioK4TxLevel->GetValue(), number))
+        {
+            editedConfig_.rigControlConfiguration.linkRadioK4TxLevel = Clamped<unsigned int>(number, 1, 4000);
+        }
 
         editedConfig_.rigControlConfiguration.hamlibUseForPTT = m_ckUseHamlibPTT->GetValue();
         wxGetApp().m_intHamlibRig = m_cbRigName->GetSelection();
@@ -2919,6 +3046,22 @@ void OptionsDlg::resetIcomCIVStatus()
 void OptionsDlg::updateRadioControlState()
 {
     m_ckLeftChannelVoxTone->Enable(!isTesting_);
+    const bool link = m_ckUseLinkRadio->GetValue();
+    const bool linkIsK4 = m_cbLinkRadioType->GetSelection() == 0;
+    m_ckUseLinkRadio->Enable(!isTesting_);
+    m_cbLinkRadioType->Enable(!isTesting_ && link);
+    m_tcLinkRadioHost->Enable(!isTesting_ && link);
+    m_tcLinkRadioPort->Enable(!isTesting_ && link);
+    m_stLinkRadioPassword->Enable(linkIsK4);
+    m_tcLinkRadioPassword->Enable(!isTesting_ && link && linkIsK4);
+    m_ckLinkRadioK4Encrypt->Enable(!isTesting_ && link && linkIsK4);
+    // (K4 Companion has no command for it.)
+    m_cbLinkRadioBandwidth->Enable(!isTesting_ && link && m_cbLinkRadioType->GetSelection() != 3);
+    m_stLinkRadioK4Audio->Enable(linkIsK4);
+    m_cbLinkRadioK4Audio->Enable(!isTesting_ && link && linkIsK4);
+    m_stLinkRadioK4TxLevel->Enable(linkIsK4);
+    m_tcLinkRadioK4TxLevel->Enable(!isTesting_ && link && linkIsK4);
+    m_btnLinkRadioK4Calibrate->Enable(!isTesting_ && link && linkIsK4);
     m_ckUseHamlibPTT->Enable(!isTesting_);
     m_ckUseSerialPTT->Enable(!isTesting_);
     m_ckUsePTTInput->Enable(!isTesting_);
@@ -2947,7 +3090,7 @@ void OptionsDlg::updateRadioControlState()
     m_cbOmniRigRigId->Enable(!isTesting_ && m_ckUseOmniRig->GetValue());
 #endif
 
-    m_buttonTestPTT->Enable(!isTesting_ && (m_ckUseHamlibPTT->GetValue() || m_ckUseSerialPTT->GetValue()
+    m_buttonTestPTT->Enable(!isTesting_ && (m_ckUseHamlibPTT->GetValue() || m_ckUseSerialPTT->GetValue() || (link && sessionActive_)
 #if defined(WIN32)
         || m_ckUseOmniRig->GetValue()
 #endif
@@ -2961,8 +3104,102 @@ void OptionsDlg::updateRadioControlState()
         m_cbPttSerialPort->Enable(false);
 }
 
+void OptionsDlg::PTTUseLinkRadioClicked(wxCommandEvent&)
+{
+    m_ckUseHamlibPTT->SetValue(false);
+    m_ckUseSerialPTT->SetValue(false);
+#if defined(WIN32)
+    m_ckUseOmniRig->SetValue(false);
+#endif
+    updateRadioControlState();
+    updateAudioControlState();
+}
+
+void OptionsDlg::LinkRadioTypeChanged(wxCommandEvent&)
+{
+    const int type = m_cbLinkRadioType->GetSelection();
+    if (type >= 0) m_tcLinkRadioPort->SetValue(wxString::Format(wxT("%u"), type == 0 && m_ckLinkRadioK4Encrypt->GetValue() ? K4_ENCRYPTED_PORT : LINK_RADIO_PORTS[type]));
+    updateRadioControlState();
+}
+
+void OptionsDlg::LinkRadioK4EncryptClicked(wxCommandEvent&)
+{
+    // The K4's usual port for each, unless it's been given another.
+    const wxString plain = wxString::Format(wxT("%u"), LINK_RADIO_PORTS[0]);
+    const wxString encrypted = wxString::Format(wxT("%u"), K4_ENCRYPTED_PORT);
+    const bool encrypt = m_ckLinkRadioK4Encrypt->GetValue();
+    if (m_tcLinkRadioPort->GetValue() == (encrypt ? plain : encrypted))
+        m_tcLinkRadioPort->SetValue(encrypt ? encrypted : plain);
+}
+
+void OptionsDlg::LinkRadioK4CalibrateClicked(wxCommandEvent&)
+{
+    if (!sessionActive_ || radioPttSettings_() != appliedRadioPttSettings_)
+    {
+        wxMessageBox(
+            _("FreeDV has to be connected to the K4 to calibrate it. Save the settings on this page with OK, press Start Modem, and then come back here."),
+            _("Calibrate"), wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    auto controller = std::dynamic_pointer_cast<K4RigController>(snapshotRigPttController());
+    if (controller == nullptr || !controller->isConnected() || g_tx.load(std::memory_order_acquire))
+    {
+        wxMessageBox(_("FreeDV isn't connected to the K4, or is transmitting."), _("Calibrate"), wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    isTesting_ = true;
+    updateRadioControlState();
+    m_btnLinkRadioK4Calibrate->SetLabel(_("Working..."));
+    auto gate = m_testPttGate;
+    controller->calibrate([this, gate](int level, std::string const& problem) {
+        gate->run([&]() {
+            CallAfter([this, level, problem]() {
+                isTesting_ = false;
+                m_btnLinkRadioK4Calibrate->SetLabel(_("Calibrate"));
+                updateRadioControlState();
+                if (level > 0)
+                {
+                    m_tcLinkRadioK4TxLevel->SetValue(wxString::Format(wxT("%d"), level));
+                }
+                wxString message = level > 0 ?
+                    wxString::Format(_("The K4's ALC is right at a TX level of %d%%. Press OK in Settings to keep it."), level) :
+                    wxString(_("The K4 couldn't be calibrated."));
+                if (!problem.empty()) message += wxT("\n\n") + wxString::FromUTF8(problem.c_str());
+                wxMessageBox(message, _("Calibrate"),
+                    wxOK | (level > 0 && problem.empty() ? wxICON_INFORMATION : wxICON_WARNING), this);
+            });
+        });
+    });
+}
+
+// Which audio devices there are to choose: none for the microphone when only
+// receiving, and none for the radio when it's a network radio.
+void OptionsDlg::updateAudioControlState()
+{
+    const bool rxOnly = m_ckTxReceiveOnly->GetValue();
+    const bool link = m_ckUseLinkRadio->GetValue();
+
+    m_lcSoundCard1InDevice->Enable(!link);
+    m_tcSoundCard1InDevice->Enable(!link);
+    m_btnSoundCard1InTest->Enable(!link);
+    m_lcSoundCard2InDevice->Enable(!rxOnly);
+    m_tcSoundCard2InDevice->Enable(!rxOnly);
+    m_btnSoundCard2InTest->Enable(!rxOnly);
+    m_lcSoundCard2OutDevice->Enable(!rxOnly && !link);
+    m_tcSoundCard2OutDevice->Enable(!rxOnly && !link);
+    m_btnSoundCard2OutTest->Enable(!rxOnly && !link);
+
+    m_stLinkRadioRxAudio->Show(link);
+    m_stLinkRadioTxAudio->Show(link && !rxOnly);
+    m_rxAudioTab->Layout();
+    m_txAudioTab->Layout();
+}
+
 void OptionsDlg::PTTUseHamLibClicked(wxCommandEvent&)
 {
+    m_ckUseLinkRadio->SetValue(false);
+    updateAudioControlState();
     m_ckUseSerialPTT->SetValue(false);
 #if defined(WIN32)
     m_ckUseOmniRig->SetValue(false);
@@ -2972,6 +3209,8 @@ void OptionsDlg::PTTUseHamLibClicked(wxCommandEvent&)
 
 void OptionsDlg::PTTUseSerialClicked(wxCommandEvent&)
 {
+    m_ckUseLinkRadio->SetValue(false);
+    updateAudioControlState();
     m_ckUseHamlibPTT->SetValue(false);
     updateRadioControlState();
 }
@@ -2984,6 +3223,8 @@ void OptionsDlg::PTTUseSerialInputClicked(wxCommandEvent&)
 #if defined(WIN32)
 void OptionsDlg::PTTUseOmniRigClicked(wxCommandEvent&)
 {
+    m_ckUseLinkRadio->SetValue(false);
+    updateAudioControlState();
     m_ckUseHamlibPTT->SetValue(false);
     updateRadioControlState();
 }
@@ -3019,6 +3260,16 @@ wxString OptionsDlg::radioPttSettings_()
     wxString settings;
     auto add = [&settings](wxString const& value) { settings += value + wxT("\n"); };
     auto addFlag = [&add](bool value) { add(value ? wxT("1") : wxT("0")); };
+
+    addFlag(m_ckUseLinkRadio->GetValue());
+    add(wxString::Format(wxT("%d"), m_cbLinkRadioType->GetSelection()));
+    add(m_tcLinkRadioHost->GetValue());
+    add(m_tcLinkRadioPort->GetValue());
+    add(m_tcLinkRadioPassword->GetValue());
+    addFlag(m_ckLinkRadioK4Encrypt->GetValue());
+    add(wxString::Format(wxT("%d"), m_cbLinkRadioK4Audio->GetSelection()));
+    add(m_tcLinkRadioK4TxLevel->GetValue());
+    add(wxString::Format(wxT("%d"), m_cbLinkRadioBandwidth->GetSelection()));
 
     addFlag(m_ckUseHamlibPTT->GetValue());
     add(wxString::Format(wxT("%d"), m_cbRigName->GetSelection()));
@@ -3427,13 +3678,7 @@ void OptionsDlg::OnSoundCard2OutDeviceSelect(wxListEvent& evt)
 
 void OptionsDlg::OnTxReceiveOnlyChanged(wxCommandEvent&)
 {
-    bool rxOnly = m_ckTxReceiveOnly->GetValue();
-    m_lcSoundCard2InDevice->Enable(!rxOnly);
-    m_tcSoundCard2InDevice->Enable(!rxOnly);
-    m_lcSoundCard2OutDevice->Enable(!rxOnly);
-    m_tcSoundCard2OutDevice->Enable(!rxOnly);
-    m_btnSoundCard2InTest->Enable(!rxOnly);
-    m_btnSoundCard2OutTest->Enable(!rxOnly);
+    updateAudioControlState();
 }
 
 void OptionsDlg::OnRefreshAudioDevices(wxCommandEvent&)

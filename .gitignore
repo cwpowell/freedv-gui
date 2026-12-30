@@ -16,3 +16,7 @@ a.out
 
 # Legacy downloaded speech models (preserve existing local files)
 /models/*.bin
+
+# macOS, and a clone of the BlackHole audio driver
+.DS_Store
+/BlackHole/

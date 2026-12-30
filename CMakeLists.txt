@@ -93,7 +93,9 @@ endif(NOT DEFINED LINUX)
 # Official production builds have no development suffix or implicit expiration.
 # An explicitly supplied suffix remains supported for non-production builds.
 if(NOT DEFINED FREEDV_VERSION_TAG)
-    set(FREEDV_VERSION_TAG "")
+    # This fork's own releases (network radios: docs/NETWORK_RADIOS.md), shown
+    # as 3.0.0-NK8O.n-W2MWS.nn. The release tag has to be v3.0.0-NK8O.n.
+    set(FREEDV_VERSION_TAG "NK8O.1")
 endif()
 
 # The product identity does not depend on the selected RADE waveform.

@@ -48,6 +48,8 @@
 	<string>NSApplication</string>
 	<key>NSRequiresAquaSystemAppearance</key>
 	<@DARK_MODE_DISABLE@ />
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To connect to a radio on your network, such as an Elecraft K4.</string>
 	<key>AudioHardwarePowerHint</key>
 	<string>None</string>
 </dict>

@@ -56,6 +56,15 @@ RigControlConfiguration::RigControlConfiguration()
     , leftChannelVoxTone("/Rig/leftChannelVoxTone",  false, ConfigChange::UPDATES_RUNNING_AUDIO)
     , totTimerEnabled("/Rig/TotTimerEnabled", true, ConfigChange::UPDATES_RUNNING_TOT)
     , totTimerSecs("/Rig/TotTimerSecs", 180, ConfigChange::UPDATES_RUNNING_TOT)
+    , linkRadioEnabled("/LinkRadio/Enabled", false, ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioType("/LinkRadio/Type", 0, ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioHost("/LinkRadio/Host", "127.0.0.1", ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioPort("/LinkRadio/Port", 9205, ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioPassword("/LinkRadio/Password", "", ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioK4Encrypt("/LinkRadio/K4Encrypt", false, ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioK4Opus("/LinkRadio/K4Opus", 0, ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioK4TxLevel("/LinkRadio/K4TxLevel", 100, ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
+    , linkRadioBandwidth("/LinkRadio/Bandwidth", 0, ConfigChange::RESTARTS_AUDIO | ConfigChange::RECONNECTS_RADIO)
 {
     // Whatever's typed into Settings, or written into the config file, has
     // to stay within what these are used for: a CI-V address is a byte, the
@@ -64,6 +73,10 @@ RigControlConfiguration::RigControlConfiguration()
     hamlibIcomCIVAddress.setLimits(0, 0xFF);
     hamlibSerialRate.setLimits(0, 4000000);
     totTimerSecs.setLimits(0, 86400);
+    linkRadioPort.setLimits(1, 65535);
+    linkRadioK4Opus.setLimits(0, 1);
+    linkRadioK4TxLevel.setLimits(1, 4000);
+    linkRadioBandwidth.setLimits(0, 4000);
 }
 
 void RigControlConfiguration::load(wxConfigBase* config)
@@ -109,6 +122,15 @@ void RigControlConfiguration::load(wxConfigBase* config)
 
     load_(config, totTimerEnabled);
     load_(config, totTimerSecs);
+    load_(config, linkRadioEnabled);
+    load_(config, linkRadioType);
+    load_(config, linkRadioHost);
+    load_(config, linkRadioPort);
+    load_(config, linkRadioPassword);
+    load_(config, linkRadioK4Encrypt);
+    load_(config, linkRadioK4Opus);
+    load_(config, linkRadioK4TxLevel);
+    load_(config, linkRadioBandwidth);
 }
 
 void RigControlConfiguration::save(wxConfigBase* config)
@@ -148,4 +170,13 @@ void RigControlConfiguration::save(wxConfigBase* config)
 
     save_(config, totTimerEnabled);
     save_(config, totTimerSecs);
+    save_(config, linkRadioEnabled);
+    save_(config, linkRadioType);
+    save_(config, linkRadioHost);
+    save_(config, linkRadioPort);
+    save_(config, linkRadioPassword);
+    save_(config, linkRadioK4Encrypt);
+    save_(config, linkRadioK4Opus);
+    save_(config, linkRadioK4TxLevel);
+    save_(config, linkRadioBandwidth);
 }
