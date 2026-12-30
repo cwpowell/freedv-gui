@@ -34,7 +34,9 @@ target_compile_options(fdv_rig_control PRIVATE ${WARNINGS_AS_ERRORS_FLAGS})
 # wxWidgets include/dependency setup the audio library uses.
 if(BOOTSTRAP_WXWIDGETS)
     add_dependencies(fdv_rig_control wx::core wx::base wx::aui wx::html wx::net wx::adv wx::propgrid)
-    target_compile_definitions(fdv_rig_control PRIVATE ${WXBUILD_BUILD_DEFS})
+    # For that file only: on Windows they include UNICODE, which the serial port
+    # code isn't written for.
+    set_source_files_properties(LinkAudioDevice.cpp PROPERTIES COMPILE_DEFINITIONS "${WXBUILD_BUILD_DEFS}")
     target_include_directories(fdv_rig_control PRIVATE ${WXBUILD_INCLUDES})
 else(BOOTSTRAP_WXWIDGETS)
     target_include_directories(fdv_rig_control PRIVATE ${wxWidgets_INCLUDE_DIRS})
