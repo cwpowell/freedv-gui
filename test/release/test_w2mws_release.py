@@ -246,7 +246,7 @@ class ProductionApplicationIdentity(unittest.TestCase):
         source = (REPO / "CMakeLists.txt").read_text()
         self.assertIn('set(PROJECT_VERSION 3.0.0)', source)
         self.assertIn('set(W2MWS_RELEASE_NUMBER 27)', source)
-        self.assertIn('set(FREEDV_VERSION_TAG "NK8O.1")', source)
+        self.assertRegex(source, r'set\(FREEDV_VERSION_TAG "NK8O\.[0-9]+"\)')
         self.assertNotIn('add_definitions(-DUNOFFICIAL_RELEASE)', source)
         bundle = (REPO / "src/CMakeLists.txt").read_text()
         self.assertIn('set(FREEDV_BUNDLE_RELEASE_VERSION "${FREEDV_DISPLAY_VERSION}")', bundle)

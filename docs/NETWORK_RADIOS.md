@@ -18,9 +18,9 @@ Turn it on in **Settings > Radio > Network Radio (TCI or K4 Remote)**.
 
 ## Through a panel (TCI)
 
-Turn the TCI server on in the panel first: in k3panel it's on the Bridge tab, in FT-991a-Companion at the bottom of the
-Audio tab. The panel's TX level slider sets the transmit drive. Turn it up until the radio's ALC just starts to move,
-then back a little.
+Turn the TCI server on in the panel first: it's on the Bridge tab in both k3panel and FT-991a-Companion. (In the older
+FT-991a-Companion, before version 2.0, it's at the bottom of the Audio tab.) The panel's TX level slider sets the
+transmit drive. Turn it up until the radio's ALC just starts to move, then back a little.
 
 ## Elecraft K4, directly
 

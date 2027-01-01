@@ -27,6 +27,9 @@ else()
     set(FREEDV_APPLICATION_IDENTIFIER "org.freedv.freedv")
     set(FREEDV_PACKAGE_IDENTIFIER "FreeDV")
 endif()
+# In this fork the Mac app is simply called FreeDV. Its identifier stays W2MWS's,
+# and with it the permissions that macOS has been given for it.
+string(REPLACE " W2MWS" "" FREEDV_APPLICATION_NAME "${FREEDV_APPLICATION_NAME}")
 file(WRITE "${CMAKE_BINARY_DIR}/freedv-package-name.txt" "${FREEDV_PACKAGE_IDENTIFIER}\n")
 set(PROJECT_DESCRIPTION "HF Digital Voice for Radio Amateurs")
 set(PROJECT_HOMEPAGE_URL "https://freedv.org")
@@ -95,7 +98,7 @@ endif(NOT DEFINED LINUX)
 if(NOT DEFINED FREEDV_VERSION_TAG)
     # This fork's own releases (network radios: docs/NETWORK_RADIOS.md), shown
     # as 3.0.0-NK8O.n-W2MWS.nn. The release tag has to be v3.0.0-NK8O.n.
-    set(FREEDV_VERSION_TAG "NK8O.1")
+    set(FREEDV_VERSION_TAG "NK8O.2")
 endif()
 
 # The product identity does not depend on the selected RADE waveform.

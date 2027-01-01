@@ -546,7 +546,7 @@ freedv -f "$HOME/Hamradio/IC7300.conf"
 On macOS, invoke the executable inside the installed application bundle:
 
 ```bash
-"/Applications/FreeDV W2MWS.app/Contents/MacOS/FreeDV" \
+"/Applications/FreeDV.app/Contents/MacOS/FreeDV" \
   -f "$HOME/Hamradio/IC7300.conf"
 ```
 

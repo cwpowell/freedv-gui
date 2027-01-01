@@ -1,6 +1,6 @@
 # Builds FreeDV for macOS, Linux and Windows and puts the files in a GitHub release of this fork.
 #
-#   git tag v3.0.0-NK8O.1 && git push origin v3.0.0-NK8O.1
+#   sh release.sh 2        (it makes and pushes the tag v3.0.0-NK8O.2)
 #
 # The tag has to match FREEDV_VERSION_TAG in CMakeLists.txt. "Run workflow" in the Actions tab builds the
 # same files without a release. (w2mws-release.yml is W2MWS's own, and only runs in that repository.)

@@ -19,6 +19,8 @@ first.
 - **Windows 10 and 11** (x86_64): the `.exe` installer. It isn't signed, so SmartScreen may warn: choose **More info**,
   then **Run anyway**.
 
-It installs as "FreeDV W2MWS", so it takes the place of W2MWS's own version and keeps its settings.
+On a Mac the app is called **FreeDV**, and replaces any other app of that name in Applications. If you have an older
+"FreeDV W2MWS" there, delete it: they share their settings. On Windows it installs as "FreeDV W2MWS", in place of
+W2MWS's own version.
 
 Used on the air from a Mac with all three radios. The Linux and Windows versions have not been tried with a real radio.
